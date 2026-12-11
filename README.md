@@ -1,6 +1,6 @@
 # 🤖 Assistente Operacional de Atendimento
 
-Projeto desenvolvido para o curso **Agentes de IA** do programa SCTEC. Um agente de IA interpreta solicitações em português, consulta empresas e assinaturas e, quando as regras de negócio permitem, adiciona créditos extras pela API administrativa.
+Projeto desenvolvido para o curso **Agentes de IA** do programa SCTEC. Um agente de IA interpreta solicitações, consulta empresas e assinaturas e, quando as regras de negócio permitem, adiciona créditos extras pela API administrativa.
 
 ## 📌 Objetivo
 
@@ -297,6 +297,7 @@ Requisições enviadas a `POST /agent/executar` e respostas registradas durante 
 
 
 ## 🎥 Vídeo de demonstração
+[link do vídeo](https://drive.google.com/file/d/15QSiHOkEDJSoByX9MqJkq79ngIh6RYr0/view?usp=sharing)
 
 ## 👩‍💻 Autora
 
