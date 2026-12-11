@@ -25,7 +25,7 @@ class ExecucaoRequest(BaseModel):
         ...,
         min_length=3,
         examples=[
-            "Consulte o saldo da Logística Sul e adicione 450 créditos extras por falha ..."
+            "Consulte o saldo da Logística Sul e adicione 450 créditos extras por falha de leitura no medidor"
         ],
         description="Solicitação operacional em linguagem natural enviada pelo analista."
     )
@@ -54,7 +54,7 @@ def health_check():
         "modelo_llm": os.getenv("LLM_MODEL", "openai/gpt-oss-120b"),
         "api_base": os.getenv(
             "API_BASE_URL",
-            "http://localhost:8000"
+            "http://localhost:8002"
         ),
     }
 

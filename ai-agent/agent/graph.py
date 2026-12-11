@@ -1,7 +1,8 @@
 import ast
 import os
+import re
 from typing import Literal
-from langchain_core.messages import AIMessage, SystemMessage, ToolMessage
+from langchain_core.messages import AIMessage, HumanMessage, SystemMessage, ToolMessage
 from langchain_groq import ChatGroq
 from langgraph.graph import END, START, StateGraph
 from langgraph.prebuilt import ToolNode
@@ -59,7 +60,7 @@ def rule_validation_node(state: AiAgentState) -> dict:
             try:
                 lista = ast.literal_eval(text.split(":", 1)[1].strip())
                 if len(lista) == 1:
-                    updates["empresas_id"] = lista[0]["id"]
+                    updates["empresa_id"] = lista[0]["id"]
                     updates["empresa_nome"] = lista[0]["nome_fantasia"]
             except Exception:
                 pass
@@ -125,14 +126,54 @@ tool_execution_node = ToolNode(AI_TOOLS)
 
 
 def final_response_node(state: AiAgentState) -> dict:
-    """Consolida o status final da execução antes do encerramento (END)."""
-    status_atual = state.get("status_operacao", "CONCLUIDO")
-    if status_atual == "EM_PROCESSAMENTO":
-        if state.get("violacao_regra"):
-            status_atual = "RECUSADO_REGRA_NEGOCIO"
-        else:
-            status_atual = "CONCLUIDO_CONSULTA_OU_RECUSA_ESCOPO"
-    return {"status_operacao": status_atual}
+    """Consolida o status antes de encerrar a execução."""
+
+    for msg in reversed(state.get("messages", [])):
+        if isinstance(msg, ToolMessage) and msg.name == "incluir_creditos":
+            if str(msg.content).startswith("CREDITOS_INCLUIDOS_SUCESSO:"):
+                return {"status_operacao": "CREDITOS_INCLUIDOS"}
+            break
+
+    status = state.get("status_operacao") or "EM PROCESSAMENTO"
+
+    if status == "EM PROCESSAMENTO":
+        instrucao = next(
+            (
+                str(msg.content)
+                for msg in reversed(state.get("messages", []))
+                if isinstance(msg, HumanMessage)
+            ),
+            "",
+        )
+        pedido = re.search(
+            r"\b(?:adicione|adicionar|inclua|incluir|acrescente|acrescentar)"
+            r"\s+([+-]?(?:\d{1,3}(?:[.\u00a0\u202f ]\d{3})+|\d+))\s+créditos?\b",
+            instrucao,
+            re.IGNORECASE,
+        )
+        if pedido:
+            quantidade = int(re.sub(r"[.\s]", "", pedido.group(1)))
+            if not 1 <= quantidade <= LIMITE_MAXIMO_CREDITOS:
+                return {"status_operacao": "RECUSADO_REGRA_NEGOCIO"}
+
+    if status != "EM PROCESSAMENTO":
+        return {"status_operacao": status}
+
+    if state.get("violacao_regra"):
+        return {"status_operacao": "RECUSADO_REGRA_NEGOCIO"}
+
+    ultima = state["messages"][-1]
+    if isinstance(ultima, AIMessage) and not ultima.tool_calls:
+        parecer = str(ultima.content).casefold()
+        if (
+            "**recusada**" in parecer
+            and "assinatura" in parecer
+            and "inativa" in parecer
+            and "créditos" in parecer
+        ):
+            return {"status_operacao": "RECUSADO_REGRA_NEGOCIO"}
+        
+    return {"status_operacao": "CONCLUIDO_CONSULTA_OU_RECUSA_ESCOPO"}
 
 
 def route_after_reasoning(state: AiAgentState) -> Literal["validate_rules", "final_response"]:
