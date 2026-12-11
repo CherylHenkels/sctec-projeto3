@@ -1,6 +1,6 @@
-# 🤖 Assistente Operacional de Atendimento 
+# 🤖 Assistente Operacional de Atendimento
 
- Projeto desenvolvido para o curso **Agentes de IA** do programa SCTEC. O agente interpreta solicitações em linguagem natural, consulta empresas e assinaturas e, quando as regras de negócio permitem, adiciona créditos extras pela API administrativa.
+Projeto desenvolvido para o curso **Agentes de IA** do programa SCTEC. Um agente de IA interpreta solicitações em português, consulta empresas e assinaturas e, quando as regras de negócio permitem, adiciona créditos extras pela API administrativa.
 
 ## 📌 Objetivo
 
@@ -19,16 +19,16 @@ Disponibilizar uma API REST para que analistas de atendimento consultem saldos e
 │   │   ├── state.py          # Estado do grafo
 │   │   └── tools.py          # Chamadas HTTP à API administrativa
 │   ├── api/server.py         # API REST do agente
-│   ├── .env.example          # Exemplo de .env
+│   ├── .env.example
 │   ├── pyproject.toml        # Dependências do agente
 │   └── uv.lock               # Versões resolvidas pelo uv
 └── api-saas/
     ├── app/                  # Rotas, modelos e schemas da API administrativa
-    ├── alembic/              # Migrações e carga inicial
-    ├── entrypoint.sh   
+    ├── entrypoint.sh
     ├── pyproject.toml        # Dependências da API
     ├── uv.lock               # Versões resolvidas pelo uv
-    ├── docker-compose.yml    # API e PostgreSQL
+    ├── alembic/              # Migrações e carga inicial
+    ├── docker-compose.yml   # API e PostgreSQL
     └── Dockerfile
 ```
 
@@ -62,8 +62,9 @@ docker compose up -d --build
 docker ps
 ```
 
-Confira se `saas_postgres` aparece como `healthy` e se `saas_fastapi` aparece como `Up`, com o mapeamento `8002->8000/tcp`. Dois containers devem aparecer.
+Confira se `saas_postgres` aparece como `healthy` e se `saas_fastapi` aparece como `Up`, com o mapeamento `8002->8000/tcp`. A primeira inicialização executa as migrações e carrega os dados de demonstração. Para acompanhar a inicialização, use `docker compose logs --tail=50 api` e procure `Application startup complete`.
 
+[Swagger da API administrativa](http://localhost:8002/docs) · [Documentação da API administrativa](api-saas/README.md)
 
 ### 4. Sincronize o ambiente local da API administrativa
 
@@ -84,7 +85,9 @@ cd ..\ai-agent
 uv sync --locked
 ```
 
-O `uv` cria ou atualiza o `ai-agent/.venv` usando as dependências declaradas em `pyproject.toml` e as versões registradas em `uv.lock`.
+O `uv` cria ou atualiza o `ai-agent/.venv` usando as dependências declaradas em `pyproject.toml` e as versões registradas em `uv.lock`. O comando `uv run` usa esse ambiente automaticamente.
+
+Para atualizar o lock após alterar as dependências, execute `uv lock` em `ai-agent` e versione os dois arquivos.
 
 ### 6. Crie e configure o arquivo .env
 
@@ -118,9 +121,47 @@ Aguarde `Application startup complete` e abra o [Swagger do agente](http://local
 
 1. O agente busca a empresa pelo nome fantasia. Se houver múltiplos resultados, as instruções pedem que o analista identifique a empresa antes de seguir.
 2. A API administrativa retorna a assinatura vinculada, incluindo plano, status e saldo. A consulta usa o **ID da empresa**.
-3. Para acrescentar créditos, a assinatura precisa estar `ATIVA` e o pedido deve ser de **1 a 3.000 créditos** por operação.
+3. Para acrescentar créditos, a assinatura precisa estar `ATIVA` e o pedido deve ser de **1 a 3.000 créditos inteiros** por operação.
+4. A inclusão usa o **ID da assinatura**. A ferramenta recebe `creditos` e envia esse valor como `quantidade` no corpo do `POST /assinaturas/{assinatura_id}/creditos`. A API administrativa registra a operação na trilha de auditoria.
+5. O agente devolve o parecer e encerra a execução. A configuração limita o número de iterações de raciocínio.
 
 Alteração de plano, cancelamento de assinatura e estornos estão fora do escopo do agente.
+
+## 🧩 Arquitetura e fluxo no LangGraph
+
+A API FastAPI recebe a instrução em `POST /agent/executar` e invoca o grafo. O estado `AiAgentState` carrega o histórico de mensagens, os dados da empresa e da assinatura, a quantidade solicitada, a eventual violação de regra, o status da operação e o contador de iterações.
+
+| Nó | Responsabilidade |
+| --- | --- |
+| `reasoning` | Invoca o modelo Groq com o histórico e as ferramentas disponíveis. Controla o limite de iterações. |
+| `validate_rules` | Lê os retornos anteriores e valida chamadas propostas para inclusão de créditos. Se bloquear uma chamada, devolve o motivo ao nó de raciocínio. |
+| `execute_tools` | Executa as ferramentas liberadas pelo fluxo e devolve os resultados ao modelo. |
+| `final_response` | Consolida o status antes do encerramento. O endpoint reúne o parecer, os dados estruturados e o histórico de chamadas. |
+
+```mermaid
+flowchart TD
+    S[Início] --> R[Raciocínio]
+    R -->|Solicitou ferramenta| V[Validar regras]
+    V -->|Chamada liberada| T[Executar ferramentas]
+    V -->|Chamada bloqueada| R
+    T --> R
+    R -->|Resposta final ou limite atingido| F[Consolidar status]
+    F --> E[Fim]
+```
+
+| Ferramenta | Integração com a API SaaS |
+| --- | --- |
+| `buscar_empresa` | `GET /empresas?nome=...` busca pelo nome fantasia. |
+| `consultar_assinatura` | `GET /assinaturas/{empresa_id}` consulta pelo ID da empresa. |
+| `incluir_creditos` | `POST /assinaturas/{assinatura_id}/creditos` usa o ID da assinatura e envia `creditos` como `quantidade` no JSON. |
+
+## 🛡️ Limites e riscos do agente
+
+- **Escopo.** O agente consulta empresas e assinaturas e solicita créditos extras. Mudança de plano, cancelamento, exclusão de conta, alteração cadastral e estornos ficam fora do escopo.
+- **Inclusão de créditos.** A assinatura deve estar `ATIVA` e a quantidade deve ser um inteiro entre 1 e 3.000 por operação.
+- **Ambiguidade.** Se a busca devolver várias empresas, o fluxo orienta o agente a mostrar as opções e pedir uma identificação antes de prosseguir. Se a busca vier vazia, o agente informa que não localizou a empresa.
+- **Falhas.** As ferramentas reportam erros HTTP, timeout e problemas de conexão. Um HTTP 200 do endpoint do agente indica que ele respondeu. 
+
 
 ## 🔌 Uso da API do agente
 
@@ -151,7 +192,111 @@ A resposta inclui `status_operacao`, `parecer_agente`, `dados_operacionais`, `fe
 
 O último cenário altera o banco local. Em um banco recém-inicializado, o saldo da Logística Sul passa de **1.200 para 1.300 créditos**. Em execuções posteriores, o novo saldo depende das operações anteriores.
 
-## 🎥 Video de demonstração
+## 📋 Evidências dos testes
+
+Requisições enviadas a `POST /agent/executar` e respostas registradas durante os testes.
+
+### 1. Inclusão válida
+
+**Requisição**
+
+```json
+{
+  "instrucao": "Adicione 100 créditos à Logística Sul por falha de leitura no medidor.."
+}
+```
+
+**Resposta**
+
+```json
+{
+  "status_operacao": "CREDITOS_INCLUIDOS",
+  "parecer_agente": "**Resumo da Operação**\n\n| Campo | Valor |\n|-------|-------|\n| **empresa_id** | 1 |\n| **assinatura_id** | 10 |\n| **Plano** | STARTER |\n| **Status da assinatura** | ATIVA |\n| **Saldo anterior** | 2100 créditos |\n| **Créditos solicitados** | 100 |\n| **Motivo** | falha de leitura no medidor |\n| **Resultado da validação** | ✅ Requisitos atendidos (assinatura ativa, quantidade positiva ≤ 3000) |\n| **Status da inclusão** | ✅ Créditos incluídos com sucesso |\n| **Novo saldo** | **2200** créditos |\n\nA operação foi concluída conforme solicitado.",
+  "dados_operacionais": {
+    "empresa_id": 1,
+    "empresa_nome": "Logística Sul",
+    "assinatura_id": null,
+    "modalidade_cota": null,
+    "status_assinatura": null,
+    "saldo_atual": null,
+    "creditos_solicitados": 100
+  },
+  "ferramentas_acionadas": [
+    "buscar_empresa({'nome': 'Logística Sul'})",
+    "consultar_assinatura({'assinatura_id': 1})",
+    "incluir_creditos({'assinatura_id': 10, 'creditos': 100, 'motivo': 'falha de leitura no medidor'})"
+  ],
+  "iteracoes_executadas": 4
+}
+```
+
+### 2. Recusa por quantidade acima do limite
+
+**Requisição**
+
+```json
+{
+  "instrucao": "Consulte o saldo da empresa Alpha Varejo Brasil e coloque 5000 créditos"
+}
+```
+
+**Resposta**
+
+```json
+{
+  "status_operacao": "CONCLUIDO_CONSULTA_OU_RECUSA_ESCOPO",
+  "parecer_agente": "**Resumo da Operação**\n\n| Campo                     | Valor |\n|---------------------------|-------|\n| **empresa_id**            | 3 |\n| **empresa (nome fantasia)** | Alpha Varejo Brasil |\n| **assinatura_id**         | 12 |\n| **plano**                 | STARTER |\n| **status da assinatura**  | ATIVA |\n| **saldo de créditos atual** | 500 |\n\n**Validação da Solicitação de Créditos**\n\n- **Status da assinatura:** ATIVA → **OK**  \n- **Quantidade solicitada:** 5 000 créditos → **Inválida** (excede o limite máximo de 3 000 créditos por operação).\n\n**Resultado**\n\nA inclusão de 5 000 créditos foi **recusada** porque ultrapassa o limite permitido de 3 000 créditos por operação.  \n\nCaso deseje acrescentar créditos dentro do limite (até 3 000 por operação), por favor informe a quantidade desejada e o motivo da concessão.",
+  "dados_operacionais": {
+    "empresa_id": 3,
+    "empresa_nome": "Alpha Varejo Brasil",
+    "assinatura_id": null,
+    "modalidade_cota": null,
+    "status_assinatura": null,
+    "saldo_atual": null,
+    "creditos_solicitados": null
+  },
+  "ferramentas_acionadas": [
+    "buscar_empresa({'nome': 'Alpha Varejo Brasil'})",
+    "consultar_assinatura({'assinatura_id': 3})"
+  ],
+  "iteracoes_executadas": 3
+}
+```
+
+### 3. Empresa ambígua
+
+**Requisição**
+
+```json
+{
+  "instrucao": "Consulte o saldo da empresa Alpha."
+}
+```
+
+**Resposta**
+
+```json
+{
+  "status_operacao": "CONCLUIDO_CONSULTA_OU_RECUSA_ESCOPO",
+  "parecer_agente": "Encontrei mais de uma empresa com nome semelhante a **“Alpha”**:\n\n| empresa_id | nome fantasia                |\n|------------|------------------------------|\n| 3          | Alpha Varejo Brasil          |\n| 4          | Alpha Cloud Sistemas         |\n\nPor favor, informe o **empresa_id** (ou o nome completo) da empresa que deseja consultar, para que eu possa prosseguir com a verificação da assinatura e do saldo de créditos.",
+  "dados_operacionais": {
+    "empresa_id": null,
+    "empresa_nome": null,
+    "assinatura_id": null,
+    "modalidade_cota": null,
+    "status_assinatura": null,
+    "saldo_atual": null,
+    "creditos_solicitados": null
+  },
+  "ferramentas_acionadas": [
+    "buscar_empresa({'nome': 'Alpha'})"
+  ],
+  "iteracoes_executadas": 2
+}
+```
+
+
+## 🎥 Vídeo de demonstração
 
 ## 👩‍💻 Autora
 
