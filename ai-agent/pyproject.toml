@@ -1,0 +1,17 @@
+[project]
+name = "sctec-ai-agent"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "fastapi",
+    "uvicorn[standard]",
+    "langchain-core",
+    "langchain-groq",
+    "langgraph",
+    "httpx",
+    "pydantic",
+    "python-dotenv",
+]
+
+[tool.uv]
+package = false
