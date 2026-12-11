@@ -4,7 +4,7 @@ from langchain_core.tools import tool
 from pydantic import BaseModel, Field
 
 
-AI_API_URL = os.getenv("AI_API_BASE_URL", "http://localhost:8000")
+AI_API_URL = os.getenv("AI_API_BASE_URL", "http://localhost:8002")
 LIMITE_MAXIMO_CREDITOS = 3000
 
 class BuscarEmpresaInput(BaseModel):
@@ -67,8 +67,8 @@ class IncluirCreditosInput(BaseModel):
 
 
 @tool(args_schema=IncluirCreditosInput)
-def incluir_creditos(empresa_id: int, creditos: int, motivo: str) -> str:
-    """Inclui créditos extras em uma assinatura ativa (PATCH /assinaturas/{empresa_id}/creditos). Limite máximo: 3000."""
+def incluir_creditos(assinatura_id: int, creditos: int, motivo: str) -> str:
+    """Inclui créditos extras em uma assinatura ativa (PATCH /assinaturas/{assinatura_id}/creditos). Limite máximo: 3000."""
     if creditos <= 0:
         return "VALIDACAO_RECUSADA: A quantidade de créditos deve ser estritamente maior que zero."
     if creditos > LIMITE_MAXIMO_CREDITOS:
@@ -79,9 +79,10 @@ def incluir_creditos(empresa_id: int, creditos: int, motivo: str) -> str:
 
     try:
         with httpx.Client(base_url=AI_API_URL, timeout=10.0) as client:
-            response = client.patch(
-                f"/assinaturas/{empresa_id}/creditos",
-                json={"creditos": creditos, "motivo": motivo.strip()},
+            
+            response = client.post(
+                f"/assinaturas/{assinatura_id}/creditos",
+                json={"quantidade": creditos, "motivo": motivo.strip()},
             )
             response.raise_for_status()
             return f"CREDITOS_INCLUIDOS_SUCESSO: {response.json()}"
@@ -94,3 +95,5 @@ AI_TOOLS = [
     consultar_assinatura,
     incluir_creditos,
 ]
+
+
